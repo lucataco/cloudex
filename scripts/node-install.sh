@@ -166,10 +166,12 @@ main() {
 			[[ $a == y || $a == yes ]] || die "nothing removed"
 		fi
 		images_before=""
+		raw_before=""
 		agent_image=""
 		if [[ -f $ETC/install.env ]]; then
 			# shellcheck disable=SC1091
 			images_before=$(sed -n 's/^IMAGES_BEFORE=//p' "$ETC/install.env")
+			raw_before=$(sed -n 's/^RAW_BEFORE=//p' "$ETC/install.env")
 			agent_image=$(sed -n 's/^AGENT_IMAGE=//p' "$ETC/install.env")
 		fi
 		# A fork's copy under way (forks.json's "committing" points, from the
@@ -220,6 +222,18 @@ main() {
 			fi
 			systemctl daemon-reload
 			command -v nft >/dev/null && nft delete table inet cloudex 2>/dev/null || true
+			# Docker's "raw" tables from publishing the direct port: removed when
+			# they hold no rules (Docker leaves the empty table behind) and weren't
+			# here before the install. An install from before v0.2.4 didn't
+			# record them; an empty one is removed then too (it changes nothing).
+			if command -v nft >/dev/null; then
+				for fam in ip ip6; do
+					case " $raw_before " in *" $fam "*) continue ;; esac
+					rules=$(nft list table "$fam" raw 2>/dev/null) || continue
+					n=$(awk '!/^[[:space:]]*(table |chain |type |}|$)/ {n++} END {print n+0}' <<<"$rules")
+					[[ $n != 0 ]] || nft delete table "$fam" raw 2>/dev/null || true
+				done
+			fi
 		fi
 		if [[ $KEEP_IMAGES != 1 ]]; then
 			# The agent's and the machines' images, unless they were here before the install.
@@ -281,7 +295,13 @@ main() {
 	fi
 	mkdir -p "$ETC"
 	chmod 700 "$ETC"
-	[[ -f $ETC/install.env ]] || printf 'IMAGES_BEFORE=%s\n' "$(docker image ls -q --no-trunc | cut -c8-19 | sort -u | tr '\n' ' ')" >"$ETC/install.env"
+	if [[ ! -f $ETC/install.env ]]; then
+		printf 'IMAGES_BEFORE=%s\n' "$(docker image ls -q --no-trunc | cut -c8-19 | sort -u | tr '\n' ' ')" >"$ETC/install.env"
+		# Docker makes an "ip raw" (and "ip6 raw") table when the sidecar
+		# publishes the direct port on a host address; the uninstaller removes
+		# one it finds empty unless it was here before.
+		printf 'RAW_BEFORE=%s\n' "$( (command -v nft >/dev/null && nft list tables 2>/dev/null) | awk '$3 == "raw" {print $2}' | tr '\n' ' ')" >>"$ETC/install.env"
+	fi
 
 	# The agent's image: --agent-image, else the version given, else (a
 	# re-run) the one installed. Never a moving tag by default.
