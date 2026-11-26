@@ -64,10 +64,21 @@ func newDeployCmd(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if opts.json {
-				return writeJSON(cmd.OutOrStdout(), map[string]string{"apiUrl": res.APIURL, "accountId": res.AccountID, "previewZone": res.PreviewZone})
+			// What a first deploy without a domain or R2 leaves off, and the way
+			// round it, where a newcomer looks: at the end.
+			previews := "on *." + res.PreviewZone
+			if res.PreviewZone == "" {
+				previews = "off. Turn them on with cloudex deploy --preview-domain <a domain in this account>; until then cloudex ssh -L reaches a port"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "\nCloudex is running at %s.\nCreate a sandbox with: cloudex new\n", res.APIURL)
+			backups := "on"
+			if !res.Backups {
+				backups = "off. Turn on R2 in the Cloudflare dashboard, then run cloudex deploy again; stop, resume and forks work without it"
+			}
+			if opts.json {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Create a sandbox with: cloudex new")
+				return writeJSON(cmd.OutOrStdout(), map[string]any{"apiUrl": res.APIURL, "accountId": res.AccountID, "previewZone": res.PreviewZone, "backups": res.Backups})
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "\nCloudex is running at %s.\nPreview links: %s.\nBackups and named saves: %s.\nCreate a sandbox with: cloudex new\n", res.APIURL, previews, backups)
 			return nil
 		},
 	}
@@ -100,7 +111,7 @@ func cloudflareToken(cmd *cobra.Command) (string, error) {
 		return t, nil
 	}
 	if !isTerminal(os.Stdin) {
-		return "", errors.New("set CLOUDFLARE_API_TOKEN to a Cloudflare API token; create one at " + deploy.TokenURL)
+		return "", errors.New("cloudex deploy needs a Cloudflare API token, and there is no terminal to ask for one on. Create one with the link below (pick the account, then Review token and Create token), then run:\n\n  export CLOUDFLARE_API_TOKEN=<the token>\n  cloudex deploy\n\n" + deploy.TokenURL)
 	}
 	w := cmd.ErrOrStderr()
 	fmt.Fprintf(w, "Cloudex needs a Cloudflare API token. Create one with the permissions pre-filled:\n\n  %s\n\nPaste the token (it isn't shown): ", deploy.TokenURL)

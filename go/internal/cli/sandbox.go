@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -194,6 +195,10 @@ func newNewCmd(opts *options) *cobra.Command {
 					return err
 				}
 				req.IdleMinutes = &minutes
+			}
+			// Before "Starting a sandbox": a size that doesn't exist starts nothing.
+			if size != "" && !slices.Contains([]string{"standard-1", "standard-2", "standard-3", "standard-4"}, size) {
+				return fmt.Errorf("--size takes standard-1, standard-2 (the default), standard-3 or standard-4, not %q", size)
 			}
 			if on != "" {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Starting a sandbox on node %s.\n", on)

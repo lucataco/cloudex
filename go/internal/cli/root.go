@@ -77,7 +77,9 @@ func New(version string) *cobra.Command {
 	}
 	root.SetVersionTemplate("cloudex {{.Version}}\n")
 	root.PersistentFlags().StringVar(&opts.apiURL, "api-url", "", "Cloudex API URL (default: the one saved by cloudex deploy or login, or $CLOUDEX_API_URL)")
-	root.PersistentFlags().BoolVar(&opts.json, "json", !isTerminal(os.Stdout), "print JSON (the default when stdout is not a terminal)")
+	root.PersistentFlags().BoolVar(&opts.json, "json", !isTerminal(os.Stdout), "print JSON (the default when stdout is not a terminal; --json=false prints text there)")
+	// Without this, help run through a pipe says "(default true)".
+	root.PersistentFlags().Lookup("json").DefValue = "false"
 	root.AddGroup(
 		&cobra.Group{ID: "sandbox", Title: "Sandboxes:"},
 		&cobra.Group{ID: "connect", Title: "Connect:"},

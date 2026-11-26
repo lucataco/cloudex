@@ -121,6 +121,8 @@ type Result struct {
 	APIKey      string
 	AccountID   string
 	PreviewZone string
+	// Backups says the R2 bucket for backups and named saves is there.
+	Backups bool
 }
 
 func Run(ctx context.Context, o Options) (*Result, error) {
@@ -219,7 +221,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	backups := true
 	if made, err := cf.EnsureR2Bucket(ctx, account.ID, BucketName); err != nil {
 		backups = false
-		log("Backups of /home are off: %s", r2Problem(err))
+		log("Backups of /home and named saves are off: %s", r2Problem(err))
 	} else {
 		log("R2 bucket %s (%s) for backups and named saves", BucketName, map[bool]string{true: "created", false: "existing"}[made])
 	}
@@ -249,7 +251,7 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		log("Sandboxes keep running. Busy connections (ssh, desktops) move to the new version within about 5 minutes and may drop then; reconnect if one does")
 		log("Nodes reconnect by themselves, and their sandboxes keep running. A deploy doesn't update their agents: on each node host, run the installer again with this version's --version (it keeps the node, its identity and its machines)")
 	}
-	res := &Result{APIURL: apiURL, APIKey: key, AccountID: account.ID, PreviewZone: zone}
+	res := &Result{APIURL: apiURL, APIKey: key, AccountID: account.ID, PreviewZone: zone, Backups: backups}
 	if o.OnInstalled != nil {
 		if err := o.OnInstalled(*res); err != nil {
 			return res, err
@@ -423,7 +425,6 @@ func resolveNodeAgent(ctx context.Context, version string, log func(string, ...a
 		log("The node agent image %s isn't published yet (%v): node install commands name its tag without a digest", ref, shortErr(err))
 		return ""
 	}
-	log("Node install commands pin the agent image %s to %s", ref, desc.Digest)
 	return tag + "@" + desc.Digest.String()
 }
 
