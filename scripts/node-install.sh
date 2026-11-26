@@ -153,6 +153,25 @@ main() {
 	[[ $(id -u) == 0 ]] && ROOT=1
 	if [[ $ROOT == 1 ]]; then ETC=/etc/cloudex-node; else ETC=${XDG_STATE_HOME:-$HOME/.local/state}/cloudex-node; fi
 
+	# The kind of host first, before asking for Docker: someone on a Mac or a
+	# Raspberry Pi shouldn't install Docker to be refused afterwards.
+	if [[ $UNINSTALL != 1 ]]; then
+		os=$(uname -s)
+		[[ $os == Darwin ]] && os=macOS
+		[[ $os == Linux ]] || die "nodes run on Linux (amd64), and this is $os. Run this on a Linux server or VM; this computer can still use sandboxes with the cloudex CLI"
+		arch=$(uname -m)
+		case $arch in
+		x86_64 | amd64) ;;
+		*)
+			if [[ -n ${CLOUDEX_NODE_ALLOW_ARCH:-} && ${CLOUDEX_NODE_ALLOW_ARCH} == "$arch" ]]; then
+				warn "CLOUDEX_NODE_ALLOW_ARCH=$arch: installing on $arch for testing only. Machines run the amd64 base image, so this host must run amd64 images (Rosetta, qemu-user); give --agent-image an agent built for $arch."
+			else
+				die "nodes are amd64 only for now, and this host is $arch"
+			fi
+			;;
+		esac
+	fi
+
 	command -v docker >/dev/null || die "Docker isn't installed (https://docs.docker.com/engine/install/)"
 	docker info >/dev/null 2>&1 || die "can't reach Docker: is it running, and may this user use it?"
 
@@ -261,18 +280,6 @@ main() {
 
 	# ---------------------------------------------------------------- 1. checks
 	say "checking this host"
-	[[ $(uname -s) == Linux ]] || die "nodes run on Linux"
-	arch=$(uname -m)
-	case $arch in
-	x86_64 | amd64) ;;
-	*)
-		if [[ -n ${CLOUDEX_NODE_ALLOW_ARCH:-} && ${CLOUDEX_NODE_ALLOW_ARCH} == "$arch" ]]; then
-			warn "CLOUDEX_NODE_ALLOW_ARCH=$arch: installing on $arch for testing only. Machines run the amd64 base image, so this host must run amd64 images (Rosetta, qemu-user); give --agent-image an agent built for $arch."
-		else
-			die "nodes are amd64 only for now (this is $arch)"
-		fi
-		;;
-	esac
 	dv=$(docker version -f '{{.Server.Version}}')
 	# Before 28, Docker ignores the priority the agent's machine networks are
 	# attached with, and its default route could move onto one of them.
