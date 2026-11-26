@@ -339,27 +339,69 @@ func (c *Client) DurableObjectNamespace(ctx context.Context, account, script, cl
 // EnsureContainerApplication gives a Durable Object namespace its container
 // application, which lets its objects start containers from the images in the
 // Worker's metadata. The application's id is the namespace's.
-func (c *Client) EnsureContainerApplication(ctx context.Context, account, name, namespaceID string) (created bool, err error) {
+//
+// A Worker deleted by hand leaves its application behind, under the same name
+// and tied to a namespace that went with the Worker; the next deploy makes a
+// new namespace, and Cloudflare refuses a second application of that name.
+// Such a leftover (its namespace is no longer in the account) is removed and
+// the application made again: replaced is then true.
+func (c *Client) EnsureContainerApplication(ctx context.Context, account, name, namespaceID string) (created, replaced bool, err error) {
 	var app struct {
 		Name             string `json:"name"`
 		SchedulingPolicy string `json:"scheduling_policy"`
 	}
-	err = c.do(ctx, http.MethodGet, "/accounts/"+account+"/containers/applications/"+url.PathEscape(namespaceID), nil, &app)
+	apps := "/accounts/" + account + "/containers/applications"
+	err = c.do(ctx, http.MethodGet, apps+"/"+url.PathEscape(namespaceID), nil, &app)
 	var cfErr *Error
 	switch {
 	case err == nil && (app.Name != name || app.SchedulingPolicy != "durable_object"):
-		return false, fmt.Errorf("the container application for the Durable Objects is %s (%s), not %s; delete it in the Cloudflare dashboard and deploy again", app.Name, app.SchedulingPolicy, name)
+		return false, false, fmt.Errorf("the container application for the Durable Objects is %s (%s), not %s; delete it in the Cloudflare dashboard and deploy again", app.Name, app.SchedulingPolicy, name)
 	case err == nil:
-		return false, nil
+		return false, false, nil
 	case !errors.As(err, &cfErr) || cfErr.Status != http.StatusNotFound:
-		return false, err
+		return false, false, err
 	}
 	body := map[string]any{
 		"name":              name,
 		"scheduling_policy": "durable_object",
 		"durable_objects":   map[string]string{"namespace_id": namespaceID},
 	}
-	return true, c.do(ctx, http.MethodPost, "/accounts/"+account+"/containers/applications", body, nil)
+	made := c.do(ctx, http.MethodPost, apps, body, nil)
+	if made == nil || !errors.As(made, &cfErr) {
+		return made == nil, false, made
+	}
+	// Refused: is the name taken by a deleted Worker's application?
+	var all []struct {
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		DurableObjects struct {
+			NamespaceID string `json:"namespace_id"`
+		} `json:"durable_objects"`
+	}
+	if err := c.do(ctx, http.MethodGet, apps, nil, &all); err != nil {
+		return false, false, made
+	}
+	for _, a := range all {
+		if a.Name != name || a.ID == "" {
+			continue
+		}
+		var live []struct {
+			ID string `json:"id"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/accounts/"+account+"/workers/durable_objects/namespaces?per_page=1000", nil, &live); err != nil {
+			return false, false, made
+		}
+		for _, ns := range live {
+			if ns.ID == a.DurableObjects.NamespaceID {
+				return false, false, fmt.Errorf("a container application named %s already belongs to another Worker's Durable Objects; delete it in the Cloudflare dashboard (Workers & Pages, Containers) and deploy again", name)
+			}
+		}
+		if err := c.do(ctx, http.MethodDelete, apps+"/"+url.PathEscape(a.ID), nil, nil); err != nil {
+			return false, false, fmt.Errorf("a container application named %s is left from a deleted Worker and couldn't be removed (%w); delete it in the Cloudflare dashboard (Workers & Pages, Containers) and deploy again", name, err)
+		}
+		return true, true, c.do(ctx, http.MethodPost, apps, body, nil)
+	}
+	return false, false, made
 }
 
 // EnableWorkersDev serves the Worker at <script>.<subdomain>.workers.dev.

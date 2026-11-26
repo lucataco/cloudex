@@ -542,11 +542,14 @@ func installWorker(ctx context.Context, cf *cloudflare.Client, account string, m
 	if err != nil {
 		return stepError("reading the API Worker's Durable Objects", permScripts, err)
 	}
-	made, err := cf.EnsureContainerApplication(ctx, account, containerName, ns)
+	made, replaced, err := cf.EnsureContainerApplication(ctx, account, containerName, ns)
 	if err != nil {
 		return stepError("container application", permContainers, err)
 	}
-	if made {
+	switch {
+	case replaced:
+		log("Replaced the container application %s that a deleted Worker left behind", containerName)
+	case made:
 		log("Created the container application %s", containerName)
 	}
 	if err := cf.EnableWorkersDev(ctx, account, WorkerName); err != nil {
@@ -776,7 +779,7 @@ func checkSandbox(ctx context.Context, client *api.Client, log func(string, ...a
 			return nil
 		}
 		var apiErr *api.Error
-		if !errors.As(err, &apiErr) || apiErr.Status != 503 || time.Now().After(deadline) {
+		if !errors.As(err, &apiErr) || time.Now().After(deadline) || (apiErr.Status != 503 && !(edgeNotReady(apiErr) && time.Since(t0) < 5*time.Minute)) {
 			return fmt.Errorf("the test sandbox didn't start: %w", err)
 		}
 		// A failed start leaves its record behind; clear it before trying again.
@@ -788,6 +791,14 @@ func checkSandbox(ctx context.Context, client *api.Client, log func(string, ...a
 		case <-time.After(30 * time.Second):
 		}
 	}
+}
+
+// edgeNotReady is Cloudflare's own answer ("error code: 1042", a 404) from a
+// location that hasn't heard of a Worker's new workers.dev address yet. Right
+// after a first deploy, or one that follows a deleted Worker, one request can
+// reach the Worker and the next such a location.
+func edgeNotReady(e *api.Error) bool {
+	return e.Status == 404 && strings.Contains(e.Message, "error code: 1042")
 }
 
 func newKey() (string, error) {

@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -530,3 +531,67 @@ func registryWithLogins(reg http.Handler, private bool) http.Handler {
 }
 
 func apiClient(w *world) *api.Client { return api.New("https://"+apiHost, w.key) }
+
+// A Worker deleted by hand leaves its container application behind; the next
+// deploy has a new namespace and the old name is taken.
+func leftoverWorld(t *testing.T, liveNamespaces ...string) (*world, *bytes.Buffer) {
+	w := newWorld(t)
+	w.cf["GET /accounts/acc/containers/applications/ns1"] = func(*http.Request) (int, any) { return 404, 0 }
+	w.cf["POST /accounts/acc/containers/applications"] = func(*http.Request) (int, any) {
+		if !w.called("DELETE /accounts/acc/containers/applications/old") {
+			return 400, 1602
+		}
+		return 200, map[string]any{}
+	}
+	w.cf["GET /accounts/acc/containers/applications"] = func(*http.Request) (int, any) {
+		return 200, []any{map[string]any{"id": "old", "name": "cloudex-api-sandbox", "durable_objects": map[string]any{"namespace_id": "old"}}}
+	}
+	w.cf["GET /accounts/acc/workers/durable_objects/namespaces"] = func(*http.Request) (int, any) {
+		live := []any{}
+		for _, id := range liveNamespaces {
+			live = append(live, map[string]any{"id": id})
+		}
+		return 200, live
+	}
+	w.cf["DELETE /accounts/acc/containers/applications/old"] = func(*http.Request) (int, any) { return 200, map[string]any{} }
+	return w, &bytes.Buffer{}
+}
+
+func TestDeployReplacesADeletedWorkersContainerApplication(t *testing.T) {
+	w, out := leftoverWorld(t, "ns1", "other")
+	if _, err := Run(context.Background(), w.options(func(o *Options) { o.Log = out })); err != nil {
+		t.Fatal(err)
+	}
+	if !w.called("DELETE /accounts/acc/containers/applications/old") || !strings.Contains(out.String(), "Replaced the container application cloudex-api-sandbox that a deleted Worker left behind") {
+		t.Fatalf("the leftover wasn't replaced: %v\n%s", w.calls, out)
+	}
+}
+
+func TestDeployLeavesAnotherWorkersContainerApplication(t *testing.T) {
+	w, _ := leftoverWorld(t, "ns1", "old")
+	_, err := Run(context.Background(), w.options(nil))
+	if err == nil || !strings.Contains(err.Error(), "already belongs to another Worker's Durable Objects") {
+		t.Fatalf("err = %v", err)
+	}
+	if w.called("DELETE /accounts/acc/containers/applications/old") {
+		t.Fatal("an application whose namespace is live was deleted")
+	}
+}
+
+// Cloudflare's own 404 "error code: 1042", as the API client reports it, is a
+// workers.dev address that hasn't reached every location; a sandbox API 404 isn't.
+func TestEdgeNotReadyIsCloudflares1042(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.WriteHeader(404)
+		io.WriteString(rw, "error code: 1042")
+	}))
+	defer srv.Close()
+	_, err := api.New(srv.URL, "k").Create(context.Background(), api.CreateRequest{})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || !edgeNotReady(apiErr) {
+		t.Fatalf("err = %#v", err)
+	}
+	if edgeNotReady(&api.Error{Status: 404, Message: "no sandbox named x"}) || edgeNotReady(&api.Error{Status: 503, Message: "error code: 1042"}) {
+		t.Fatal("another error counted as the edge not being ready")
+	}
+}
