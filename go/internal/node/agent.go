@@ -320,6 +320,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		r.NodeID = a.ID
 		r.Unisolated = a.Unisolated
 		r.OnFacts = func() { a.send(FactsMessage{Type: "facts", Facts: a.facts()}) }
+		r.OnPulled = a.kickSelfTest
 		r.OnState = func(m Machine) {
 			a.kickEgress()
 			if m.State == "running" {

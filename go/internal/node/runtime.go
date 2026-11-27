@@ -60,21 +60,28 @@ type Runtime struct {
 
 	// Called when the facts change, and when a machine starts or stops.
 	OnFacts func()
-	OnState func(Machine)
+	// Called when a pull of the machine image finishes, if a caller was told
+	// meanwhile that it was still coming. The agent runs the self-test then:
+	// the one at start was that caller, and its next try is up to a minute
+	// away.
+	OnPulled func()
+	OnState  func(Machine)
 
 	mu      sync.Mutex // lifecycle and allocation
 	factsMu sync.Mutex
 	image   string // the image machines run
 	img     ImageFact
 	pulling bool
-	iso     Isolation
-	report  *SelfTestReport
-	dinfo   *DockerInfo
-	infoAt  time.Time
-	notes   map[string]string // why the agent stopped a machine itself, until Docker says it stopped
-	noQuota bool              // the storage driver refused StorageOpt
-	forkMu  sync.Mutex
-	commits map[string]*commitRun // fork points being committed
+	// turnedAway: a caller was told the image is still coming, during this pull.
+	turnedAway bool
+	iso        Isolation
+	report     *SelfTestReport
+	dinfo      *DockerInfo
+	infoAt     time.Time
+	notes      map[string]string // why the agent stopped a machine itself, until Docker says it stopped
+	noQuota    bool              // the storage driver refused StorageOpt
+	forkMu     sync.Mutex
+	commits    map[string]*commitRun // fork points being committed
 	// reserved is the disk each commit under way expects to take (bytes),
 	// which the next commit's free-space check counts as taken (review F-M1).
 	reserved map[string]int64
@@ -276,15 +283,20 @@ func (r *Runtime) EnsureImage(ctx context.Context) error {
 	}
 	r.factsMu.Lock()
 	if r.pulling {
+		r.turnedAway = true
 		r.factsMu.Unlock()
 		return fmt.Errorf("pulling %s; try again when node info says it's present", ref)
 	}
-	r.pulling = true
+	r.pulling, r.turnedAway = true, false
 	r.factsMu.Unlock()
+	turnedAway := false
 	defer func() {
 		r.factsMu.Lock()
-		r.pulling = false
+		r.pulling, turnedAway = false, r.turnedAway
 		r.factsMu.Unlock()
+		if err == nil && turnedAway && r.OnPulled != nil {
+			r.OnPulled()
+		}
 	}()
 	r.logf("pulling %s", ref)
 	t0, last := time.Now(), time.Time{}
