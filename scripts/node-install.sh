@@ -571,7 +571,10 @@ main() {
 	if [[ $DIRECT != off ]]; then
 		say "direct connections: port $DIRECT_PORT on $(printf '%s ' "${DIRECT_ADDRS[@]}")(each connection needs a ticket from the deployment; --direct off turns it off)"
 	fi
-	echo "Uninstall with: curl -fsSL https://cloudex.build/node | sudo bash -s -- --uninstall"
+	# An install without root (--unisolated) is uninstalled without root.
+	local sudo="sudo "
+	[[ $ROOT == 1 ]] || sudo=""
+	echo "Uninstall with: curl -fsSL https://cloudex.build/node | ${sudo}bash -s -- --uninstall"
 }
 
 main "$@"
