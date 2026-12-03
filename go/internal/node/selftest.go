@@ -201,6 +201,14 @@ func (r *Runtime) selfAddrs(ctx context.Context, skip map[string]bool) (addrs, g
 // SelfTest runs the isolation self-test once.
 func (r *Runtime) SelfTest(ctx context.Context) *SelfTestReport {
 	t0 := time.Now()
+	r.factsMu.Lock()
+	r.testingSince = t0
+	r.factsMu.Unlock()
+	defer func() {
+		r.factsMu.Lock()
+		r.testingSince = time.Time{}
+		r.factsMu.Unlock()
+	}()
 	rep := &SelfTestReport{At: t0.UnixMilli(), Runtime: "docker"}
 	if r.Sysbox(ctx) {
 		rep.Runtime = "sysbox"

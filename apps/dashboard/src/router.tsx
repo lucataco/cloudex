@@ -2,10 +2,11 @@
 // path with the same page.
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
+export { match } from "./match";
 
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((f) => f());
-addEventListener("popstate", changed);
+if (typeof addEventListener === "function") addEventListener("popstate", changed);
 
 export function navigate(to: string, replace = false) {
   if (to === location.pathname + location.search) return;
@@ -23,24 +24,6 @@ export function useLocation() {
     return () => void listeners.delete(f);
   }, []);
   return { path: location.pathname, query: new URLSearchParams(location.search) };
-}
-
-// Matches /s/:ref/agents/:id style patterns; the values come decoded.
-export function match(pattern: string, path: string): Record<string, string> | null {
-  const p = pattern.split("/");
-  const s = path.replace(/\/+$/, "").split("/");
-  if (p.length !== s.length && !(pattern.endsWith("/*") && s.length >= p.length - 1)) return null;
-  const out: Record<string, string> = {};
-  for (let i = 0; i < p.length; i++) {
-    const want = p[i]!;
-    if (want === "*") return out;
-    const got = s[i] ?? "";
-    if (want.startsWith(":")) {
-      if (!got) return null;
-      out[want.slice(1)] = decodeURIComponent(got);
-    } else if (want !== got) return null;
-  }
-  return out;
 }
 
 export function Link(props: { href: string; class?: string; children: ComponentChildren; title?: string }) {

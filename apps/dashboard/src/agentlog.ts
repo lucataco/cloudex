@@ -36,7 +36,11 @@ export class AgentLog {
   private cost = new Map<number, number>();
   private shells = new Set<string>();
 
-  constructor(private agent: AgentKind) {}
+  private agent: AgentKind;
+
+  constructor(agent: AgentKind) {
+    this.agent = agent;
+  }
 
   private add(kind: Line["kind"], text: string) {
     this.lines.push({ kind, text });

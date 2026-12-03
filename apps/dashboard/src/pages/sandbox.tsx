@@ -3,7 +3,7 @@ import type { HostLink, Me, Sandbox, SandboxSettings } from "@cloudex/schema";
 import { useState } from "preact/hooks";
 import { del, get, patch, post, sb } from "../api";
 import { Link, match, navigate, useLocation } from "../router";
-import { Act, Cmd, Copy, ISOLATION_TEXT, Loading, Problem, State, ago, bytes, limitsText, onNode, usePoll, when, whereText } from "../ui";
+import { Act, Cmd, Copy, ISOLATION_TEXT, Loading, Problem, State, ago, bytes, canForkSandbox, limitsText, onNode, usePoll, when, whereText } from "../ui";
 import { Agents } from "./agents";
 import { Commands } from "./commands";
 import { Desktop } from "./desktop";
@@ -303,11 +303,7 @@ function ForkAndSave(props: { box: Sandbox; me: Me }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const node = onNode(props.box);
-  // A running sandbox can always be forked; a stopped one can be forked on a
-  // node (its disk stays there) or on Cloudflare when it has a saved disk.
-  const canFork =
-    props.box.state === "running" ||
-    ((props.box.state === "stopped" || props.box.state === "error") && (node || Boolean(props.box.savedAt)));
+  const canFork = canForkSandbox(props.box);
   return (
     <section class="card">
       <h2>Fork and save</h2>

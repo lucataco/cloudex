@@ -188,6 +188,105 @@ func (c *Client) EnsureR2Bucket(ctx context.Context, account, name string) (crea
 	return true, c.do(ctx, http.MethodPost, "/accounts/"+account+"/r2/buckets", map[string]string{"name": name}, nil)
 }
 
+// DeleteD1 deletes the named D1 database if it exists.
+func (c *Client) DeleteD1(ctx context.Context, account, name string) (deleted bool, err error) {
+	var list []struct {
+		UUID string `json:"uuid"`
+		Name string `json:"name"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/accounts/"+account+"/d1/database?name="+url.QueryEscape(name), nil, &list); err != nil {
+		return false, err
+	}
+	for _, db := range list {
+		if db.Name != name {
+			continue
+		}
+		if err := c.do(ctx, http.MethodDelete, "/accounts/"+account+"/d1/database/"+url.PathEscape(db.UUID), nil, nil); err != nil {
+			var cfErr *Error
+			if errors.As(err, &cfErr) && cfErr.Status == http.StatusNotFound {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// DeleteR2Bucket deletes an empty R2 bucket if it exists. If the bucket isn't
+// empty, Cloudflare returns 409.
+func (c *Client) DeleteR2Bucket(ctx context.Context, account, name string) (deleted bool, err error) {
+	err = c.do(ctx, http.MethodDelete, "/accounts/"+account+"/r2/buckets/"+url.PathEscape(name), nil, nil)
+	var cfErr *Error
+	if errors.As(err, &cfErr) && cfErr.Status == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// DeleteWorker deletes a Worker script and its Durable Objects if it exists.
+func (c *Client) DeleteWorker(ctx context.Context, account, name string) (deleted bool, err error) {
+	err = c.do(ctx, http.MethodDelete, "/accounts/"+account+"/workers/scripts/"+url.PathEscape(name)+"?force=true", nil, nil)
+	var cfErr *Error
+	if errors.As(err, &cfErr) && cfErr.Status == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// DeleteContainerApplication deletes the named container application when it
+// belongs to namespaceID or its Durable Object namespace is already gone.
+func (c *Client) DeleteContainerApplication(ctx context.Context, account, name, namespaceID string) (deleted bool, err error) {
+	apps := "/accounts/" + account + "/containers/applications"
+	if namespaceID != "" {
+		err = c.do(ctx, http.MethodDelete, apps+"/"+url.PathEscape(namespaceID), nil, nil)
+		if err == nil {
+			return true, nil
+		}
+		var cfErr *Error
+		if !errors.As(err, &cfErr) || cfErr.Status != http.StatusNotFound {
+			return false, err
+		}
+	}
+	var all []struct {
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		DurableObjects struct {
+			NamespaceID string `json:"namespace_id"`
+		} `json:"durable_objects"`
+	}
+	if err := c.do(ctx, http.MethodGet, apps, nil, &all); err != nil {
+		return false, err
+	}
+	for _, a := range all {
+		if a.Name != name || a.ID == "" {
+			continue
+		}
+		if namespaceID == "" || a.DurableObjects.NamespaceID != namespaceID {
+			var live []struct {
+				ID string `json:"id"`
+			}
+			if err := c.do(ctx, http.MethodGet, "/accounts/"+account+"/workers/durable_objects/namespaces?per_page=1000", nil, &live); err != nil {
+				return false, err
+			}
+			for _, ns := range live {
+				if ns.ID == a.DurableObjects.NamespaceID {
+					return false, nil
+				}
+			}
+		}
+		if err := c.do(ctx, http.MethodDelete, apps+"/"+url.PathEscape(a.ID), nil, nil); err != nil {
+			var cfErr *Error
+			if errors.As(err, &cfErr) && cfErr.Status == http.StatusNotFound {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 // RegistryCredentials returns short-lived push and pull credentials for the
 // account's registry at registry.cloudflare.com.
 func (c *Client) RegistryCredentials(ctx context.Context, account string, minutes int) (username, password string, err error) {

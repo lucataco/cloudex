@@ -19,7 +19,7 @@ import (
 
 func newDeployCmd(opts *options) *cobra.Command {
 	var accountID, previewDomain, image string
-	var skipCheck, yes bool
+	var skipCheck, yes, noOpen bool
 	cmd := &cobra.Command{
 		Use:   "deploy",
 		Short: "Install or update Cloudex in your Cloudflare account",
@@ -35,7 +35,7 @@ func newDeployCmd(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			token, err := cloudflareToken(cmd)
+			token, err := cloudflareToken(cmd, "cloudex deploy", !noOpen)
 			if err != nil {
 				return err
 			}
@@ -87,6 +87,83 @@ func newDeployCmd(opts *options) *cobra.Command {
 	cmd.Flags().StringVar(&image, "image", deploy.DefaultImage, "sandbox image to install")
 	cmd.Flags().BoolVar(&skipCheck, "skip-check", false, "don't start a test sandbox after deploying")
 	cmd.Flags().BoolVar(&yes, "yes", false, "replace the API key of an existing deployment without asking")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the token link without offering to open a browser")
+	return cmd
+}
+
+func newUndeployCmd(opts *options) *cobra.Command {
+	var accountID, previewDomain string
+	var yes, noOpen bool
+	cmd := &cobra.Command{
+		Use:   "undeploy",
+		Short: "Remove Cloudex from your Cloudflare account",
+		Long: "Remove the resources cloudex deploy created in your Cloudflare account:\n" +
+			"Worker cloudex-api (and its Durable Objects), container application\n" +
+			"cloudex-api-sandbox, D1 database cloudex, R2 bucket cloudex-backups (if empty),\n" +
+			"and Cloudex's preview route and wildcard DNS record. Also clears the saved\n" +
+			"deployment from this computer's config.\n\n" +
+			"Uses $CLOUDFLARE_API_TOKEN or asks for one with the same permissions as deploy.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			token, err := cloudflareToken(cmd, "cloudex undeploy", !noOpen)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), "Removing Cloudex:")
+			ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Minute)
+			defer cancel()
+			res, err := deploy.Undeploy(ctx, deploy.UndeployOptions{
+				Token:                   token,
+				AccountID:               firstNonEmpty(accountID, os.Getenv("CLOUDFLARE_ACCOUNT_ID"), cfg.AccountID),
+				PreviewDomain:           previewDomain,
+				RememberedPreviewDomain: cfg.PreviewZone,
+				ExistingURL:             cfg.APIURL,
+				ExistingKey:             cfg.APIKey,
+				ExistingAccountID:       cfg.AccountID,
+				Confirm: func(q string) bool {
+					return yes || ask(cmd, fmt.Sprintf("\n%s\n\nRemove Cloudex? [y/N] ", q))
+				},
+				Log: cmd.ErrOrStderr(),
+			})
+			if err != nil {
+				return err
+			}
+			cleared := false
+			if cfg.AccountID == res.AccountID || (res.APIURL != "" && api.NormalizeURL(cfg.APIURL) == api.NormalizeURL(res.APIURL)) {
+				cfg.APIURL, cfg.APIKey, cfg.AccountID, cfg.PreviewZone, cfg.Current = "", "", "", "", ""
+				if err := cfg.Save(); err != nil {
+					return err
+				}
+				cleared = true
+			}
+			if opts.json {
+				return writeJSON(cmd.OutOrStdout(), map[string]any{
+					"accountId":           res.AccountID,
+					"workerDeleted":       res.WorkerDeleted,
+					"containerAppDeleted": res.ContainerAppDeleted,
+					"databaseDeleted":     res.DatabaseDeleted,
+					"bucketDeleted":       res.BucketDeleted,
+					"bucketNotEmpty":      res.BucketNotEmpty,
+					"configCleared":       cleared,
+				})
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintln(out, "\nCloudex has been removed from your Cloudflare account.")
+			if cleared {
+				fmt.Fprintln(out, "Cleared the saved deployment from this computer's config.")
+			}
+			fmt.Fprintln(out, "If you added Linux nodes, uninstall each host with: curl -fsSL https://cloudex.build/node | sudo bash -s -- --uninstall")
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&accountID, "account-id", "", "Cloudflare account id (needed when the token reaches several)")
+	cmd.Flags().StringVar(&previewDomain, "preview-domain", "", "preview domain to clean up if the Worker is already gone")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "delete without asking for confirmation")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "print the token link without offering to open a browser")
 	return cmd
 }
 
@@ -106,15 +183,32 @@ func ask(cmd *cobra.Command, prompt string) bool {
 	return strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
 }
 
-func cloudflareToken(cmd *cobra.Command) (string, error) {
+// askDefaultYes treats an empty line (Enter) as yes on a terminal.
+func askDefaultYes(cmd *cobra.Command, prompt string) bool {
+	if !isTerminal(os.Stdin) {
+		return false
+	}
+	fmt.Fprint(cmd.ErrOrStderr(), prompt)
+	var answer string
+	fmt.Fscanln(os.Stdin, &answer)
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return a == "" || a == "y" || a == "yes"
+}
+
+func cloudflareToken(cmd *cobra.Command, command string, offerBrowser bool) (string, error) {
 	if t := strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN")); t != "" {
 		return t, nil
 	}
 	if !isTerminal(os.Stdin) {
-		return "", errors.New("cloudex deploy needs a Cloudflare API token, and there is no terminal to ask for one on. Create one with the link below (pick the account, then Review token and Create token), then run:\n\n  export CLOUDFLARE_API_TOKEN=<the token>\n  cloudex deploy\n\n" + deploy.TokenURL)
+		return "", fmt.Errorf("%s needs a Cloudflare API token, and there is no terminal to ask for one on. Create one with the link below (pick the account, then Review token and Create token), then run:\n\n  export CLOUDFLARE_API_TOKEN=<the token>\n  %s\n\n%s", command, command, deploy.TokenURL)
 	}
 	w := cmd.ErrOrStderr()
-	fmt.Fprintf(w, "Cloudex needs a Cloudflare API token. Create one with the permissions pre-filled:\n\n  %s\n\nPaste the token (it isn't shown): ", deploy.TokenURL)
+	fmt.Fprintf(w, "Cloudex needs a Cloudflare API token (Workers, Containers and D1 are required; R2 for backups and DNS/Routes/Zone for preview links are optional).\nCreate one with the permissions pre-filled:\n\n  %s\n\n", deploy.TokenURL)
+	if offerBrowser && askDefaultYes(cmd, "Open this link in your browser? [Y/n] ") {
+		openBrowser(deploy.TokenURL)
+		fmt.Fprintln(w, "Pick your account, choose Review token and Create token, then paste the token below.")
+	}
+	fmt.Fprint(w, "Paste the token (it isn't shown): ")
 	b, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(w)
 	if err != nil {

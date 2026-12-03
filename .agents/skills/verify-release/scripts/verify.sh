@@ -456,9 +456,17 @@ if want agents; then
 			[[ -z ${3:-} ]] || model=(--model "$3")
 			[[ " $providers " == *" $1 "* ]] || { skip "A-$2" "$2" "no $1 key"; continue; }
 			cx exec "$P-ag" -- "case $1 in anthropic) curl -s -o /dev/null -w '%{http_code}' https://api.anthropic.com/v1/models -H \"x-api-key: \$ANTHROPIC_API_KEY\" -H 'anthropic-version: 2023-06-01';; openai) curl -s -o /dev/null -w '%{http_code}' https://api.openai.com/v1/models -H \"Authorization: Bearer \$OPENAI_API_KEY\";; esac"
-			ok "A1-$2" "$1 key works from a sandbox through the placeholder" is "$OUT" 200
+			a1_status=$OUT
+			ok "A1-$2" "$1 key works from a sandbox through the placeholder" is "$a1_status" 200
 			cx exec "$P-ag" -- "env | grep -E '^(ANTHROPIC|OPENAI)_API_KEY=' | grep -cE '=(sk-ant-api|sk-proj-)[A-Za-z0-9_-]{40,}'"
 			ok "A2-$2" "the real $1 key is not in the sandbox" is "$OUT" 0
+			if [[ $a1_status == 401 ]]; then
+				skip "A3-$2" "agents start $2 finishes a turn with the answer" "stored $1 key returned 401; reset with cloudex keys set $1"
+				skip "A4-$2" "agents send continues the same conversation" "stored $1 key returned 401; reset with cloudex keys set $1"
+				skip "A5-$2" "agents lists it" "stored $1 key returned 401; reset with cloudex keys set $1"
+				skip "A6-$2" "agents logs prints both turns" "stored $1 key returned 401; reset with cloudex keys set $1"
+				continue
+			fi
 			cx agents start "$P-ag" --agent "$2" ${model[@]+"${model[@]}"} "Reply with exactly the word VERIFYOK and nothing else. Do not run any tools."
 			code=$CODE
 			cx agents "$P-ag"

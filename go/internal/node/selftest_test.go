@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -109,5 +110,60 @@ func TestABreachIsOnlyAClosedCheckFoundOpen(t *testing.T) {
 	bad := &SelfTestReport{Checks: []Check{{Name: "internet", Want: "open", Got: "open", OK: true}, {Name: "metadata", Want: "closed", Got: "open"}}}
 	if !bad.Breach() {
 		t.Fatal("metadata open is a breach")
+	}
+}
+
+func TestAwaitVerdictExtendsWhileSelfTestIsRunning(t *testing.T) {
+	oldWait, oldMax := VerdictWait, VerdictMaxWait
+	VerdictWait = 40 * time.Millisecond
+	VerdictMaxWait = 2 * time.Second
+	t.Cleanup(func() { VerdictWait, VerdictMaxWait = oldWait, oldMax })
+
+	r := &Runtime{}
+	r.factsMu.Lock()
+	r.testingSince = time.Now().Add(-5 * time.Second)
+	r.factsMu.Unlock()
+
+	if err := r.isolated(); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("in-flight isolated(): %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.awaitVerdict(context.Background())
+	}()
+
+	// Still waiting past VerdictWait because a self-test is actively running.
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("awaitVerdict returned before the in-flight self-test finished")
+	default:
+	}
+
+	// Once Record writes a verdict, awaitVerdict unblocks promptly.
+	r.Record(&SelfTestReport{At: time.Now().UnixMilli(), Pass: true})
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("awaitVerdict did not return after Record")
+	}
+	if err := r.isolated(); err != nil {
+		t.Fatalf("after pass: %v", err)
+	}
+}
+
+func TestAwaitVerdictStopsAtVerdictWaitWhenIdle(t *testing.T) {
+	oldWait, oldMax := VerdictWait, VerdictMaxWait
+	VerdictWait = 40 * time.Millisecond
+	VerdictMaxWait = 5 * time.Second
+	t.Cleanup(func() { VerdictWait, VerdictMaxWait = oldWait, oldMax })
+
+	r := &Runtime{}
+	t0 := time.Now()
+	r.awaitVerdict(context.Background())
+	if elapsed := time.Since(t0); elapsed > time.Second {
+		t.Fatalf("idle awaitVerdict waited %v, expected near %v", elapsed, VerdictWait)
 	}
 }
