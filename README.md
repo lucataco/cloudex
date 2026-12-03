@@ -22,7 +22,7 @@ v0.1 commands, API routes and SDK calls still work unchanged.
 - Optional: a domain in the same Cloudflare account, for preview links. Cloudex adds
   a proxied `*.<domain>` record and routes `*.<domain>/*` to its Worker; requests
   for your other subdomains, like `www`, pass through to their origins.
-- Optional: a Linux machine (amd64, systemd, Docker 28 or later, root) to run
+- Optional: a Linux machine (amd64 or arm64, systemd, Docker 28 or later, root) to run
   sandboxes on as a node.
 
 ## Get started
@@ -62,7 +62,7 @@ after a command; `CLOUDEX_NO_UPDATE_CHECK=1` turns that off.
 | Command | What it does |
 |---|---|
 | `cloudex new [--name] [--size standard-2] [--idle 30m]` | Create and start a sandbox; it becomes the current one |
-| `cloudex node add <name>`, `node list`, `node info`, `node rm` | Add your own Linux machine as a node, and see or remove nodes; `cloudex new --on <node> [--cpus] [--memory]` runs a sandbox there |
+| `cloudex node add <name>`, `node list`, `node info`, `node upgrade`, `node rm` | Add your own Linux machine as a node, print pinned agent upgrade commands, and see or remove nodes; `cloudex new --on <node> [--cpus] [--memory]` runs a sandbox there |
 | `cloudex fork [sandbox] [--name] [--count 1-10]` | New sandboxes that start from a copy of one's disk (also `cloudex new --from <sandbox>`) |
 | `cloudex save [sandbox] <name>`, `saves`, `saves rm <name>` | Keep a copy of a sandbox's disk under a name, for good; start sandboxes from it with `cloudex new --from <name>` |
 | `cloudex env [sandbox]`, `env set NAME=VALUE`, `env unset NAME` | A sandbox's environment variables and files (`--file`, `--env-file`); `cloudex new` takes them too, and `--repo` |
@@ -84,8 +84,10 @@ after a command; `CLOUDEX_NO_UPDATE_CHECK=1` turns that off.
 | `cloudex login --url <api url>` | Use an existing deployment from another computer, signing in with a code |
 | `cloudex tokens create <name>`, `tokens`, `tokens approve <code>`, `tokens revoke <id>` | API keys of their own for CI, agents and other computers, with a role |
 | `cloudex keys set <provider>`, `keys`, `keys rm` | Let sandboxes use an AI provider key that never enters them |
-| `cloudex doctor`, `status [--show-key]` | Check this computer and the deployment |
+| `cloudex doctor`, `status [--show-key]`, `usage` | Check this computer and the deployment, and estimate Cloudflare Containers spend |
+| `cloudex deploy`, `undeploy` | Install, update, or cleanly remove Cloudex in your Cloudflare account |
 | `cloudex update [--check]` | Update the CLI to the latest release, then offer to update the deployment |
+| `cloudex completion <bash\|zsh\|fish\|powershell>` | Generate shell completion scripts for tab-completing commands and flags |
 | `cloudex feedback "message"`, `--last-error` | Report a bug or an idea as a GitHub issue; keys and addresses are removed, and you see it first |
 
 **Backups.** Each stop also backs up `/home` (without `~/.cache`) and the SSH
@@ -187,7 +189,7 @@ once inside the sandbox (`cloudex ssh`, then run `claude`, `codex` or `opencode`
 is saved with the disk, and copied into forks.
 
 **Nodes.** `cloudex node add box` prints a command to run as root on a Linux
-machine of yours (amd64, systemd, nftables, Docker 28 or later). It installs a
+machine of yours (amd64 or arm64, systemd, nftables, Docker 28 or later). It installs a
 firewall that keeps sandboxes off the host, its LAN and its tailnet, and starts
 an agent, `cloudex-node`, in a container; the agent dials out to your
 deployment, so the machine needs no open port. It checks the firewall from

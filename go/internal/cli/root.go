@@ -97,7 +97,7 @@ func New(version string) *cobra.Command {
 		newRunCmd(opts), newHostCmd(opts), newPromptCmd(opts), newAttachCmd(opts), newAgentsCmd(opts), newSSHConfigCmd(opts),
 		newDashboardCmd(opts))
 	add("setup", newDeployCmd(opts), newUndeployCmd(opts), newLoginCmd(opts), newKeysCmd(opts), newTokensCmd(opts), newNodeCmd(opts), newDoctorCmd(opts), newStatusCmd(opts),
-		newUpdateCmd(version, opts), newVersionCmd(version, opts), newFeedbackCmd(version, opts))
+		newUsageCmd(opts), newUpdateCmd(version, opts), newVersionCmd(version, opts), newFeedbackCmd(version, opts))
 	root.AddCommand(newProxyCmd(opts))
 	return root
 }

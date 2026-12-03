@@ -315,7 +315,7 @@ func nodeWarnings(ctx context.Context, client *api.Client, apiVersion string, wa
 			continue
 		}
 		if n.Version != nil && apiVersion != "" && *n.Version != apiVersion && apiVersion != "dev" {
-			warn(fmt.Sprintf("node %s runs agent %s and the deployment %s: run the installer there again with --version %s", name, clean(*n.Version), apiVersion, apiVersion))
+			warn(fmt.Sprintf("node %s runs agent %s and the deployment %s: run cloudex node upgrade %s for its pinned upgrade command", name, clean(*n.Version), apiVersion, name))
 		}
 		if n.Isolation != nil && n.Isolation.Firewall == "fail" && !n.Isolation.Unisolated {
 			warn(fmt.Sprintf("node %s fails its isolation self-test, so it runs no sandboxes: cloudex node info %s says why", name, name))

@@ -138,3 +138,24 @@ func TestNodeInfoDirectLine(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeUpgradePrintsPinnedCommand(t *testing.T) {
+	withFakeAPI(t, map[string]string{
+		"GET /v1/nodes/box/upgrade": `{"node":"box","currentVersion":"v0.2.3","targetVersion":"v0.2.4","upToDate":false,"command":"curl -fsSL https://cloudex.build/node | sudo bash -s -- --version v0.2.4 --digest sha256:aaa"}`,
+	})
+	code, out, errOut := run(t, "node", "upgrade", "box")
+	if code != 0 || !strings.Contains(out, "v0.2.3 (deployment is v0.2.4)") || !strings.Contains(out, "--digest sha256:aaa") {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestNodeUpgradeAllReportsUpToDate(t *testing.T) {
+	withFakeAPI(t, map[string]string{
+		"GET /v1/nodes":             "[" + node(time.Now().UnixMilli()) + "]",
+		"GET /v1/nodes/box/upgrade": `{"node":"box","currentVersion":"v0.2.4","targetVersion":"v0.2.4","upToDate":true,"command":"curl -fsSL https://cloudex.build/node | sudo bash -s -- --version v0.2.4"}`,
+	})
+	code, out, errOut := run(t, "node", "upgrade")
+	if code != 0 || !strings.Contains(out, "Node box is up to date (v0.2.4).") {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}

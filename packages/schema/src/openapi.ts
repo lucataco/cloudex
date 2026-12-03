@@ -51,7 +51,7 @@ import {
   UpdateSandbox,
   UpdateSettings,
 } from "./index.ts";
-import { CreateNode, DirectAnswer, NewNode, Node, NodeJoin, NodeJoined } from "./node.ts";
+import { CreateNode, DirectAnswer, NewNode, Node, NodeJoin, NodeJoined, NodeUpgrade } from "./node.ts";
 
 // Request bodies are described as sent (defaults make fields optional);
 // responses as returned.
@@ -107,6 +107,7 @@ const responses = {
   LoginLink,
   Node,
   NewNode,
+  NodeUpgrade,
   NodeJoined,
   DirectAnswer,
   Error: ApiError,
@@ -586,6 +587,15 @@ export function openapi(version: string) {
             "that it was removed when it next connects, and stops its machines (their disks stay until it's uninstalled).",
           parameters: [{ name: "force", in: "query", description: "Remove it even though it has sandboxes", schema: { type: "boolean", default: false } }],
           responses: { 200: ok("Revoked or forgotten", { type: "object", properties: { revoked: { type: "string" }, deleted: { type: "string" } } }) },
+        }),
+      },
+      "/v1/nodes/{node}/upgrade": {
+        parameters: [{ name: "node", in: "path", required: true, description: "The node's name or id (nd-xxxxxxxx)", schema: { type: "string" } }],
+        get: op("upgradeNode", "Get the digest-pinned command that upgrades an existing node's agent (admins only)", {
+          description:
+            "Returns the node's current agent version, the deployment's target version, and the installer command " +
+            "to run on that host. Re-running the installer keeps the node's identity, firewall and running sandboxes.",
+          responses: { 200: ok("Upgrade plan and command", ref("NodeUpgrade")) },
         }),
       },
       "/v1/node/join": {

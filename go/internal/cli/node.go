@@ -88,6 +88,90 @@ func newNodeCmd(opts *options) *cobra.Command {
 		},
 	})
 
+	cmd.AddCommand(&cobra.Command{
+		Use:   "upgrade [name]",
+		Short: "Print the pinned command to upgrade a node's agent to the deployment's version",
+		Long: "Print the digest-pinned command to run on a node host to update its agent to\n" +
+			"match the deployment. Re-running the installer keeps the node's identity,\n" +
+			"firewall and running sandboxes. With no node name, checks all joined nodes.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, client, err := opts.load()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if len(args) == 1 {
+				u, err := client.NodeUpgrade(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				if opts.json {
+					return writeJSON(out, u)
+				}
+				cur := "unknown"
+				if u.CurrentVersion != nil && *u.CurrentVersion != "" {
+					cur = clean(*u.CurrentVersion)
+				}
+				if u.UpToDate {
+					fmt.Fprintf(out, "Node %s is already up to date (%s).\n", clean(u.Node), cur)
+					fmt.Fprintf(out, "To reinstall anyway (keeps identity and running sandboxes):\n\n  %s\n", u.Command)
+					return nil
+				}
+				fmt.Fprintf(out, "Node %s runs agent %s (deployment is %s). Run on %s:\n\n  %s\n\n", clean(u.Node), cur, u.TargetVersion, clean(u.Node), u.Command)
+				fmt.Fprintln(out, "Re-running the installer keeps the node's identity, firewall and running sandboxes.")
+				return nil
+			}
+			ns, err := client.ListNodes(cmd.Context())
+			if err != nil {
+				return err
+			}
+			var plans []*api.NodeUpgrade
+			for _, n := range ns {
+				if n.State == "pending" || n.State == "revoked" {
+					continue
+				}
+				u, err := client.NodeUpgrade(cmd.Context(), n.Name)
+				if err != nil {
+					return err
+				}
+				plans = append(plans, u)
+			}
+			if opts.json {
+				if plans == nil {
+					plans = []*api.NodeUpgrade{}
+				}
+				return writeJSON(out, plans)
+			}
+			if len(plans) == 0 {
+				fmt.Fprintln(out, "No joined nodes. Add one with: cloudex node add <name>")
+				return nil
+			}
+			need := 0
+			for _, u := range plans {
+				if u.UpToDate {
+					continue
+				}
+				need++
+				cur := "unknown"
+				if u.CurrentVersion != nil && *u.CurrentVersion != "" {
+					cur = clean(*u.CurrentVersion)
+				}
+				fmt.Fprintf(out, "%s (%s -> %s):\n  %s\n\n", clean(u.Node), cur, u.TargetVersion, u.Command)
+			}
+			if need == 0 {
+				if len(plans) == 1 {
+					fmt.Fprintf(out, "Node %s is up to date (%s).\n", clean(plans[0].Node), plans[0].TargetVersion)
+				} else {
+					fmt.Fprintf(out, "All %d nodes are up to date (%s).\n", len(plans), plans[0].TargetVersion)
+				}
+			} else {
+				fmt.Fprintln(out, "Re-running the installer keeps each node's identity, firewall and running sandboxes.")
+			}
+			return nil
+		},
+	})
+
 	var force, yes bool
 	rm := &cobra.Command{
 		Use:     "rm <name>",

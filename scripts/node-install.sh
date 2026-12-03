@@ -153,20 +153,20 @@ main() {
 	[[ $(id -u) == 0 ]] && ROOT=1
 	if [[ $ROOT == 1 ]]; then ETC=/etc/cloudex-node; else ETC=${XDG_STATE_HOME:-$HOME/.local/state}/cloudex-node; fi
 
-	# The kind of host first, before asking for Docker: someone on a Mac or a
-	# Raspberry Pi shouldn't install Docker to be refused afterwards.
+	# The kind of host first, before asking for Docker: someone on a Mac
+	# shouldn't install Docker to be refused afterwards.
 	if [[ $UNINSTALL != 1 ]]; then
 		os=$(uname -s)
 		[[ $os == Darwin ]] && os=macOS
-		[[ $os == Linux ]] || die "nodes run on Linux (amd64), and this is $os. Run this on a Linux server or VM; this computer can still use sandboxes with the cloudex CLI"
+		[[ $os == Linux ]] || die "nodes run on Linux (amd64 or arm64), and this is $os. Run this on a Linux server or VM; this computer can still use sandboxes with the cloudex CLI"
 		arch=$(uname -m)
 		case $arch in
-		x86_64 | amd64) ;;
+		x86_64 | amd64 | aarch64 | arm64) ;;
 		*)
 			if [[ -n ${CLOUDEX_NODE_ALLOW_ARCH:-} && ${CLOUDEX_NODE_ALLOW_ARCH} == "$arch" ]]; then
-				warn "CLOUDEX_NODE_ALLOW_ARCH=$arch: installing on $arch for testing only. Machines run the amd64 base image, so this host must run amd64 images (Rosetta, qemu-user); give --agent-image an agent built for $arch."
+				warn "CLOUDEX_NODE_ALLOW_ARCH=$arch: installing on $arch for testing only."
 			else
-				die "nodes are amd64 only for now, and this host is $arch"
+				die "nodes support amd64 and arm64, and this host is $arch"
 			fi
 			;;
 		esac

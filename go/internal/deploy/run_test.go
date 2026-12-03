@@ -19,6 +19,9 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/lucataco/cloudex/go/internal/api"
@@ -594,4 +597,38 @@ func TestEdgeNotReadyIsCloudflares1042(t *testing.T) {
 	if edgeNotReady(&api.Error{Status: 404, Message: "no sandbox named x"}) || edgeNotReady(&api.Error{Status: 503, Message: "error code: 1042"}) {
 		t.Fatal("another error counted as the edge not being ready")
 	}
+}
+
+func TestCopyImageExtractsAmd64ForCloudflareAndKeepsIndexDigestForNodes(t *testing.T) {
+	w := newWorld(t)
+	amd64Img, err := random.Image(256, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm64Img, err := random.Image(256, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: amd64Img, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}},
+		mutate.IndexAddendum{Add: arm64Img, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "arm64"}}},
+	)
+	ref, _ := name.ParseReference(sourceRepo + ":multi")
+	if err := remote.WriteIndex(ref, idx); err != nil {
+		t.Fatal(err)
+	}
+	amd64Digest, _ := amd64Img.Digest()
+	idxDigest, _ := idx.Digest()
+
+	cfRef, nodeRef, err := copyImage(context.Background(), cloudflare.New("tok"), "acc", sourceRepo+":multi", func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(cfRef, "@"+amd64Digest.String()) {
+		t.Fatalf("Cloudflare image = %q, want amd64 digest %s", cfRef, amd64Digest)
+	}
+	if nodeRef != sourceRepo+":multi@"+idxDigest.String() {
+		t.Fatalf("node image = %q, want index digest %s", nodeRef, idxDigest)
+	}
+	_ = w
 }

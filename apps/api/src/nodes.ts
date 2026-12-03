@@ -252,11 +252,24 @@ export async function forgetNode(db: D1Database, id: string) {
 // to the digest cloudex deploy found for it (NODE_AGENT) when it found one.
 export function installCommand(origin: string, token: string, version: string, nodeAgent: string) {
   const tag = agentTag(version);
-  const [pinnedTag, digest] = nodeAgent.split("@");
-  const pin = pinnedTag === tag && /^sha256:[0-9a-f]{64}$/.test(digest ?? "") ? ` --digest ${digest}` : "";
+  const pin = agentPin(tag, nodeAgent);
   // The token goes in the environment, kept by sudo (--preserve-env), so that
   // it isn't in sudo's log or any process's arguments (review H9).
   return `curl -fsSL https://cloudex.build/node | CLOUDEX_JOIN_TOKEN=${token} sudo --preserve-env=CLOUDEX_JOIN_TOKEN bash -s -- --api ${origin} --version ${tag}${pin}`;
+}
+
+// The command that upgrades an already-joined node's agent without a join token
+// (the installer keeps its identity, firewall and running machines).
+export function upgradeCommand(version: string, nodeAgent: string, unisolated = false) {
+  const tag = agentTag(version);
+  const pin = agentPin(tag, nodeAgent);
+  const runner = unisolated ? "bash -s -- --unisolated" : "sudo bash -s --";
+  return `curl -fsSL https://cloudex.build/node | ${runner} --version ${tag}${pin}`;
+}
+
+function agentPin(tag: string, nodeAgent: string) {
+  const [pinnedTag, digest] = nodeAgent.split("@");
+  return pinnedTag === tag && /^sha256:[0-9a-f]{64}$/.test(digest ?? "") ? ` --digest ${digest}` : "";
 }
 
 // The agent image's tag for a deployment's version: a release's own (v1.2.3),

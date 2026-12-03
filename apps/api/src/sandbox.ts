@@ -99,16 +99,37 @@ type NodeDown = { since: number; lastSeenAt: number | null; tries?: number; retr
 import { tokenAlive } from "./tokens";
 import { type DirectTokens, directRefusal, directSecret, endedTokens, mergeTokens, mintDirectTicket, mintToken, reportTokens, sameTokens, sweepTokens } from "./direct";
 import { CREDENTIAL_ENDED, LINK_HEADER, TOKEN_HEADER, errorStatus, fail, previewToken, sameSecret, sleep, withTimeout } from "./util";
+import {
+  BOOT_CHECK,
+  EXIT_GRACE_MS,
+  GUEST_HOME,
+  GUEST_USER,
+  type Links,
+  NO_SUCH_SANDBOX,
+  OUTPUT_LIMIT,
+  SAVE_LIFETIME_MS,
+  SSH_KEY,
+  TMUX_SESSION,
+  TMUX_SOCKET,
+  activeLinkPorts,
+  applyRevokeLinks,
+  clip,
+  forkStays,
+  grantLink,
+  guestArgv,
+  isSandboxIdle,
+  linkGen,
+  message,
+  readOutput,
+  resumeBackupReason,
+  timedOut,
+  tmuxArgv,
+  unsavedStop,
+  wrongState,
+} from "./sandbox-state";
 
-// Exits 0 once the entrypoint is ready in this start of the machine, and 3
-// while it holds for a restore (CLOUDEX_HOLD). The start's id is the one the
-// entrypoint writes to /run/cloudex-boot (v0.2.2), or the kernel's boot_id
-// for an image from before: under Docker, boot_id is the host's and the same
-// after every restart (N9). go/internal/node/runtime.go's ReadyCheck is the same.
-const BOOT_CHECK =
-  "b=$(cat /run/cloudex-boot 2>/dev/null) || b=$(cat /proc/sys/kernel/random/boot_id); " +
-  '[ "$(cat /run/cloudex-ready 2>/dev/null)" = "$b" ] && exit 0; ' +
-  '[ "$(cat /run/cloudex-held 2>/dev/null)" = "$b" ] && exit 3; exit 1';
+export { NO_SUCH_SANDBOX, forkStays } from "./sandbox-state";
+
 const READY_TIMEOUT_MS = 10 * 60_000; // a host without the image pulls it first
 const SAVE_TIMEOUT_MS = 15 * 60_000; // 15 GiB took 179 s in the spikes
 const BACKUP_TIMEOUT_MS = 20 * 60_000; // about 110 MiB/s each way in the spikes
@@ -117,45 +138,15 @@ const DESKTOP_TIMEOUT_MS = 10 * 60_000; // the first start installs about 950 MB
 // entrypoint gives up after 30 minutes.
 const NAMED_SAVE_TIMEOUT_MS = 30 * 60_000;
 const RESTORE_SAVE_TIMEOUT_MS = 25 * 60_000;
-// A save expires 30 days after it was made or last restored; past this, resume
-// restores the backup instead of trying the save.
-const SAVE_LIFETIME_MS = 29 * 24 * 3600_000;
 const ALARM_EVERY_MS = 60_000;
 // How often an open terminal, desktop or TCP WebSocket checks that its token still works.
 const CREDENTIAL_CHECK_MS = 60_000;
-const GUEST_USER = "1000:1000"; // the image's cloudex user
-// Runs the rest of a command line as the cloudex user, as an ssh login would.
-// exec's own user option keeps every capability root has (as ambient ones) and
-// drops the user's groups (sudo, docker), so commands start as root and switch.
-const AS_GUEST = ["setpriv", "--reuid=1000", "--regid=1000", "--init-groups", "--inh-caps=-all", "--"];
-const guestArgv = (argv: string[], root = false) => (root ? argv : [...AS_GUEST, ...argv]);
-const GUEST_HOME = "/home/cloudex";
-
-// Dashboard terminals: a tmux server of their own, set up to act like a plain
-// terminal. No prefix key and no status line, so keys all reach the shell; the
-// mouse wheel scrolls back through tmux's history.
-const TMUX_SOCKET = "cloudex-dash";
-const TMUX_SESSION = /^[A-Za-z0-9_-]{1,40}$/;
-const tmuxArgv = (session: string) => [
-  "tmux", "-L", TMUX_SOCKET, "-f", "/dev/null", "start-server",
-  ";", "set", "-g", "prefix", "None",
-  ";", "set", "-g", "status", "off",
-  ";", "set", "-g", "mouse", "on",
-  ";", "set", "-g", "history-limit", "50000",
-  ";", "set", "-g", "default-terminal", "screen-256color",
-  ";", "set", "-sg", "escape-time", "10",
-  ";", "set", "-g", "set-clipboard", "on",
-  ";", "set", "-gw", "aggressive-resize", "on",
-  ";", "new-session", "-A", "-s", session,
-];
 
 // How long a new bridge waits to see whether its port is answering at all.
 const PROBE_MS = 250;
-const OUTPUT_LIMIT = 1 << 20;
 const FILE_TIMEOUT_MS = 30 * 60_000; // an upload or unpack of up to 100 MB
 const KEEPALIVE_MS = 15_000; // the longest a streamed exec stays quiet
 const REPLAY_LIMIT = 1 << 20;
-const SSH_KEY = /^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/]+={0,3}( [^\n]*)?$/;
 
 type CreateInput = {
   name: string | null;
@@ -182,93 +173,9 @@ export type ForkSource = {
 export type NodeReport = { online: boolean; lastSeenAt: number | null; machine?: MachineReport; note?: string };
 // The node a sandbox is made on, chosen by POST /v1/sandboxes (placement.ts).
 export type NodeChoice = { node: string; name: string; cpus: number; memoryMb: number };
-// Preview links handed out: a version for all of them, which revoking them all
-// bumps, and one per port, bumped by revoking that port's link. at is when the
-// port's current link was first handed out, null once revoked.
-type Links = { epoch: number; ports: Record<string, { gen: number; at: number | null }> };
 type ExecInput = { cmd: string; root: boolean; cwd?: string; timeoutSec: number };
 // Which named save's objects the guest may read or write now, and until when.
 type SaveGrant = { id: string; mode: "read" | "write"; until?: number };
-
-export const NO_SUCH_SANDBOX = "no such sandbox";
-
-// A fork stays where its original's disk is (v0.2.3 M5): a named save moves
-// a sandbox between Cloudflare and a node, or between nodes.
-export const forkStays = (name: string, where: string) =>
-  `a fork of ${name} stays ${where}, where its disk is; to start a copy elsewhere, save it (cloudex save ${name} <save>), then cloudex new --from <save> [--on <node>]`;
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^\[\d{3}\] /, "");
-
-function wrongState(r: SandboxRecord) {
-  const name = r.name ?? r.id;
-  if (r.state === "starting" || r.state === "stopping") return `${name} is ${r.state}; try again in a moment`;
-  if (r.state === "error") return `${name} didn't start; resume it to try again, or delete it`;
-  return `${name} is ${r.state}; resume it first`;
-}
-
-const unsavedStop = (r: SandboxRecord, how: string) =>
-  r.savedAt
-    ? `${how} before it could save; resume starts from its last save or backup`
-    : `${how} before its first save; resume starts it over, without its changes`;
-
-function clip(buf: ArrayBuffer) {
-  const text = new TextDecoder().decode(buf.byteLength > OUTPUT_LIMIT ? buf.slice(0, OUTPUT_LIMIT) : buf);
-  return buf.byteLength > OUTPUT_LIMIT ? `${text}\n[cloudex: output cut at 1 MiB of ${buf.byteLength} bytes]` : text;
-}
-
-// How long exec keeps reading output after the command exits. Something it
-// started in the background, such as `npm run dev &`, holds the output open
-// for as long as it runs, and exec doesn't wait for that.
-const EXIT_GRACE_MS = 500;
-
-// Reads a process's stdout and stderr until it exits, then for EXIT_GRACE_MS
-// more, keeping the first OUTPUT_LIMIT bytes of each.
-async function readOutput(p: Proc) {
-  let stop!: () => void;
-  const stopped = new Promise<void>((resolve) => (stop = resolve));
-  const read = async (stream: ReadableStream | null) => {
-    const kept: Uint8Array[] = [];
-    let size = 0;
-    let total = 0;
-    if (stream) {
-      const reader = stream.getReader();
-      void stopped.then(() => reader.cancel().catch(() => {}));
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = value instanceof Uint8Array ? value : new Uint8Array(value as ArrayBuffer);
-          total += chunk.byteLength;
-          if (size < OUTPUT_LIMIT) {
-            const part = chunk.subarray(0, OUTPUT_LIMIT - size);
-            kept.push(part);
-            size += part.byteLength;
-          }
-        }
-      } catch {
-        // cancelled after the grace period
-      }
-    }
-    const text = new TextDecoder().decode(await new Blob(kept).arrayBuffer());
-    return total > OUTPUT_LIMIT ? `${text}\n[cloudex: output cut at 1 MiB of ${total} bytes]` : text;
-  };
-  const output = Promise.all([read(p.stdout), read(p.stderr)]);
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const exitCode = await p.exitCode;
-    timer = setTimeout(stop, EXIT_GRACE_MS);
-    const [stdout, stderr] = await output;
-    return { exitCode, stdout, stderr };
-  } finally {
-    if (timer) clearTimeout(timer);
-    stop();
-  }
-}
-
-// Whether a command ended because exec's timeout stopped it: GNU timeout exits
-// 124, or 137 when it had to kill.
-const timedOut = (code: number, t0: number, timeoutSec: number) =>
-  (code === 124 || code === 137) && Date.now() - t0 >= timeoutSec * 1000 - 1000;
 
 export class Sandbox extends DurableObject<Env> {
   private record: SandboxRecord | undefined;
@@ -734,14 +641,19 @@ export class Sandbox extends DurableObject<Env> {
     const r = this.mustRecord();
     const snapshot = await this.ctx.storage.get("snapshot");
     const fromSave = snapshot ? undefined : await this.ctx.storage.get<SaveManifest>("fromSave");
-    const touched = (await this.ctx.storage.get<number>("saveTouchedAt")) ?? r.savedAt ?? 0;
-    const expired = Boolean(snapshot) && Date.now() - touched > SAVE_LIFETIME_MS;
-    const homeOnlyInBackup = !snapshot && !fromSave && r.savedAt !== null;
-    if (fromBackup || expired || homeOnlyInBackup) {
+    const touched = await this.ctx.storage.get<number>("saveTouchedAt");
+    const backupWhy = resumeBackupReason({
+      fromBackup,
+      hasSnapshot: Boolean(snapshot),
+      hasFromSave: Boolean(fromSave),
+      savedAt: r.savedAt,
+      saveTouchedAt: touched,
+    });
+    if (backupWhy) {
       const bucket = backupBucket(this.env);
       const backup = bucket ? await latestBackup(bucket, r.id) : null;
       if (backup) {
-        await this.bootFromBackup(backup, fromBackup ? "as asked" : expired ? "its save had expired" : "it stopped before it could save");
+        await this.bootFromBackup(backup, backupWhy);
         await this.startHook();
         return this.mustRecord();
       }
@@ -828,28 +740,23 @@ export class Sandbox extends DurableObject<Env> {
   // Until a port's link has been revoked, its token is the HMAC of sandbox and
   // port alone, as tokens were before links could be revoked.
   private linkToken(links: Links, port: number, id = this.mustRecord().id) {
-    const gen = links.ports[port]?.gen ?? 0;
-    return previewToken(this.env.ADMIN_KEY, id, port, links.epoch || gen ? `${links.epoch}.${gen}` : undefined);
+    return previewToken(this.env.ADMIN_KEY, id, port, linkGen(links, port));
   }
 
   // The token for a port's preview link, which is listed from now on.
   async link(port: number): Promise<{ token: string; createdAt: number }> {
     this.mustRecord();
-    const links = await this.linkState();
-    const entry = (links.ports[port] ??= { gen: 0, at: null });
-    entry.at ??= Date.now();
+    const { links, createdAt } = grantLink(await this.linkState(), port);
     await this.ctx.storage.put("links", links);
-    return { token: await this.linkToken(links, port), createdAt: entry.at };
+    return { token: await this.linkToken(links, port), createdAt };
   }
 
   async links(): Promise<{ port: number; token: string; createdAt: number }[]> {
     this.mustRecord();
     const links = await this.linkState();
-    const listed = Object.entries(links.ports).filter(([, e]) => e.at !== null);
-    const out = await Promise.all(
-      listed.map(async ([p, e]) => ({ port: Number(p), token: await this.linkToken(links, Number(p)), createdAt: e.at! })),
+    return Promise.all(
+      activeLinkPorts(links).map(async ({ port, createdAt }) => ({ port, token: await this.linkToken(links, port), createdAt })),
     );
-    return out.sort((a, b) => a.port - b.port);
   }
 
   // A revoked link stops working at once; asking for the port's link again
@@ -857,24 +764,13 @@ export class Sandbox extends DurableObject<Env> {
   // ones handed out before links were listed.
   async revokeLinks(port?: number): Promise<{ revoked: number[]; all: boolean }> {
     this.mustRecord();
-    const links = await this.linkState();
-    let revoked: number[];
-    if (port === undefined) {
-      links.epoch += 1;
-      revoked = Object.entries(links.ports).filter(([, e]) => e.at !== null).map(([p]) => Number(p));
-      for (const e of Object.values(links.ports)) e.at = null;
-    } else {
-      const entry = (links.ports[port] ??= { gen: 0, at: null });
-      entry.gen += 1;
-      entry.at = null;
-      revoked = [port];
-    }
+    const { links, revoked, all } = applyRevokeLinks(await this.linkState(), port);
     await this.ctx.storage.put("links", links);
     this.revocations++;
     for (const [p, ends] of this.open) {
       if (port === undefined || p === port) for (const end of [...ends]) end();
     }
-    return { revoked: revoked.sort((a, b) => a - b), all: port === undefined };
+    return { revoked, all };
   }
 
   async checkLink(port: number, token: string): Promise<boolean> {
@@ -1667,9 +1563,7 @@ export class Sandbox extends DurableObject<Env> {
   }
 
   private idle() {
-    const r = this.record;
-    const idleMs = (r?.idleMinutes ?? 0) * 60_000;
-    return r?.state === "running" && idleMs > 0 && this.execs === 0 && Date.now() - this.lastActivity > idleMs;
+    return isSandboxIdle(this.record, this.execs, this.lastActivity);
   }
 
   // Idle stop. The platform's own inactivity timer only sees incoming

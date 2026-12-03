@@ -185,6 +185,17 @@ export const NewNode = z.object({
 });
 export type NewNode = z.infer<typeof NewNode>;
 
+// The answer to GET /v1/nodes/:node/upgrade: the pinned command that updates
+// an already-joined node's agent without replacing its identity or machines.
+export const NodeUpgrade = z.object({
+  node: z.string(),
+  currentVersion: z.string().nullable(),
+  targetVersion: z.string(),
+  upToDate: z.boolean(),
+  command: z.string(),
+});
+export type NodeUpgrade = z.infer<typeof NodeUpgrade>;
+
 // ---------------------------------------------------------------- the agent's messages
 
 // POST /v1/node/join, signed with the new key (proof that the agent holds it).

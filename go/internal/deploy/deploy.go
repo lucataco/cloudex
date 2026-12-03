@@ -375,7 +375,13 @@ func copyImage(ctx context.Context, cf *cloudflare.Client, account, src string, 
 		return "", "", err
 	}
 	log("Image copied in %s", time.Since(t0).Round(time.Second))
-	return fmt.Sprintf("%s/%s/%s@%s", registryHost, account, imageRepo, digest), nodeImageRef(srcRef, digest.String()), nil
+	// For nodes, pin the source descriptor's digest (the multi-arch index digest
+	// when published for amd64 and arm64) so arm64 nodes pull their native image.
+	nodeDigest := digest.String()
+	if desc.Digest.String() != "" {
+		nodeDigest = desc.Digest.String()
+	}
+	return fmt.Sprintf("%s/%s/%s@%s", registryHost, account, imageRepo, digest), nodeImageRef(srcRef, nodeDigest), nil
 }
 
 // nodeImageRef is the published image, by its tag when it has one, pinned to

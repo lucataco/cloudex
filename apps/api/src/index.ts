@@ -31,6 +31,7 @@ import {
   CreateNode,
   type NewNode,
   type Node as ApiNode,
+  type NodeUpgrade,
   NodeJoin,
   type NodeJoined,
   NODE_PROTOCOL,
@@ -68,7 +69,7 @@ import {
 import { serveDashboard } from "./dashboard";
 import { CONNECT } from "./node";
 import { HEADERS, issueJoinToken, readCapped, useJoinToken, verifyJoinSignature, verifyNodeRequest } from "./nodeauth";
-import { addNode, findNode, forgetNode, joinNode, listNodeRows, mustFindNode, nodeKeys, nodePublicKey, nodeView, revokeNode, installCommand } from "./nodes";
+import { addNode, findNode, forgetNode, joinNode, listNodeRows, mustFindNode, nodeKeys, nodePublicKey, nodeView, revokeNode, installCommand, upgradeCommand } from "./nodes";
 import { placeOn, refused, removedMessage } from "./placement";
 import { locationHint } from "./nodestate";
 import { cachedKey, nodeEgress } from "./nodeegress";
@@ -903,6 +904,19 @@ app.get("/v1/nodes/:node", async (c) => {
     console.error(`[${n.id}] ping: ${errorStatus(e).message}`);
     return c.json(n);
   }
+});
+
+app.get("/v1/nodes/:node/upgrade", async (c) => {
+  const n = await live(c.env, await mustFindNode(c.env.DB, c.req.param("node")), "some");
+  if (n.state === "pending") fail(409, `node ${n.name} hasn't joined yet: run cloudex node add ${n.name} for its install command`);
+  if (n.state === "revoked") fail(409, `node ${n.name} was removed: add it again with cloudex node add ${n.name}`);
+  return c.json({
+    node: n.name,
+    currentVersion: n.version,
+    targetVersion: VERSION,
+    upToDate: Boolean(n.version && n.version === VERSION),
+    command: upgradeCommand(VERSION, c.env.NODE_AGENT ?? "", Boolean(n.isolation?.unisolated)),
+  } satisfies NodeUpgrade);
 });
 
 app.delete("/v1/nodes/:node", async (c) => {

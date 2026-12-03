@@ -123,6 +123,15 @@ type NewNode struct {
 	Install   string `json:"install"`
 }
 
+// NodeUpgrade is the upgrade plan and digest-pinned command for an existing node.
+type NodeUpgrade struct {
+	Node           string  `json:"node"`
+	CurrentVersion *string `json:"currentVersion"`
+	TargetVersion  string  `json:"targetVersion"`
+	UpToDate       bool    `json:"upToDate"`
+	Command        string  `json:"command"`
+}
+
 func (c *Client) CreateNode(ctx context.Context, name string) (*NewNode, error) {
 	var n NewNode
 	return &n, c.doShort(ctx, http.MethodPost, "/v1/nodes", map[string]string{"name": name}, &n)
@@ -137,6 +146,12 @@ func (c *Client) ListNodes(ctx context.Context) ([]Node, error) {
 func (c *Client) GetNode(ctx context.Context, ref string) (*Node, error) {
 	var n Node
 	return &n, c.doShort(ctx, http.MethodGet, "/v1/nodes/"+url.PathEscape(ref), nil, &n)
+}
+
+// NodeUpgrade fetches the digest-pinned command to upgrade an existing node's agent.
+func (c *Client) NodeUpgrade(ctx context.Context, ref string) (*NodeUpgrade, error) {
+	var u NodeUpgrade
+	return &u, c.doShort(ctx, http.MethodGet, "/v1/nodes/"+url.PathEscape(ref)+"/upgrade", nil, &u)
 }
 
 // DeleteNode revokes a node, or forgets one that is revoked or never joined.

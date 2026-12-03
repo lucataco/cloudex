@@ -21,6 +21,7 @@ const ADMIN_ONLY = new Set([
   "denyDeviceLogin",
   "createNode",
   "deleteNode",
+  "upgradeNode",
 ]);
 
 // /v1/sandboxes/{ref}/tcp/{port} as a request would have it.
