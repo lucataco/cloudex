@@ -741,6 +741,8 @@ func (a *Agent) runSelfTest(ctx context.Context) *SelfTestReport {
 	a.Runtime.Record(rep)
 	if rep.Pass {
 		a.logf("isolation self-test passed: %d checks in %v", len(rep.Checks), time.Duration(rep.TookMs)*time.Millisecond)
+	} else if a.Unisolated {
+		a.logf("isolation self-test failed as expected (--unisolated; machines still run): %s", strings.Join(rep.Failed(), "; "))
 	} else {
 		a.logf("isolation self-test FAILED; this node refuses new machines: %s", strings.Join(rep.Failed(), "; "))
 	}

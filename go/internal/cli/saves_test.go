@@ -12,6 +12,7 @@ const saveJSON = `{"name":"base","id":"sv-aaaaaaaaaa","sandbox":"cx-abc123","kin
 
 func TestSaveSavesTheCurrentSandbox(t *testing.T) {
 	f := withFakeAPI(t, map[string]string{
+		"GET /v1/health":                     `{"ok":true,"version":"v0.2.4","backups":true}`,
 		"GET /v1/sandboxes/cx-abc123":        sandboxJSON,
 		"POST /v1/sandboxes/cx-abc123/saves": "!201 " + strings.Replace(saveJSON, `"ms":20000`, `"ms":20000,"replaced":true`, 1),
 	})
@@ -19,7 +20,7 @@ func TestSaveSavesTheCurrentSandbox(t *testing.T) {
 	cfg.Current = "cx-abc123"
 	cfg.Save()
 	code, out, errOut := run(t, "save", "base")
-	if code != 0 || f.bodies[1] != `{"name":"base"}` {
+	if code != 0 || f.bodies[len(f.bodies)-1] != `{"name":"base"}` {
 		t.Fatalf("code %d, body %v, stderr %q", code, f.bodies, errOut)
 	}
 	for _, want := range []string{"Saved web as base: 1234 paths in 2.0 GiB, 700.0 MiB stored.", "replaces the earlier save", "cloudex new --from base"} {
@@ -33,11 +34,30 @@ func TestSaveSavesTheCurrentSandbox(t *testing.T) {
 }
 
 func TestSaveNamesTheSandbox(t *testing.T) {
-	f := withFakeAPI(t, map[string]string{"POST /v1/sandboxes/web/saves": "!201 " + saveJSON})
+	f := withFakeAPI(t, map[string]string{
+		"GET /v1/health":               `{"ok":true,"version":"v0.2.4","backups":true}`,
+		"POST /v1/sandboxes/web/saves": "!201 " + saveJSON,
+	})
 	if code, out, errOut := run(t, "save", "web", "base"); code != 0 || strings.Contains(out, "replaces") {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if f.requests[0] != "POST /v1/sandboxes/web/saves" {
+	if f.requests[len(f.requests)-1] != "POST /v1/sandboxes/web/saves" {
+		t.Fatalf("requests %v", f.requests)
+	}
+}
+
+func TestSaveRefusesBeforeProgressWhenBackupsOff(t *testing.T) {
+	f := withFakeAPI(t, map[string]string{
+		"GET /v1/health": `{"ok":true,"version":"v0.2.4","backups":false}`,
+	})
+	code, _, errOut := run(t, "save", "web", "base")
+	if code == 0 || !strings.Contains(errOut, "named saves need an R2 bucket") {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	if strings.Contains(errOut, "Saving ") {
+		t.Fatalf("printed progress before R2 refusal: %q", errOut)
+	}
+	if len(f.requests) != 1 || f.requests[0] != "GET /v1/health" {
 		t.Fatalf("requests %v", f.requests)
 	}
 }

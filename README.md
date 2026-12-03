@@ -5,12 +5,15 @@ is a Linux machine with a shell, Docker, SSH and coding agents. Stopping saves i
 disk; resuming brings it back. You pay Cloudflare directly; there is no Cloudex
 service in between. Site: [cloudex.build](https://cloudex.build).
 
-**Status: v0.2.2** adds nodes: sandboxes on a Linux machine of your own, a home
-server or a VPS, under the same deployment, CLI, API, SDKs and dashboard. v0.2.1
-added a web dashboard, served by your deployment itself, with terminals and
-desktops in the browser. v0.2.0 added OpenCode, keys for six more AI providers,
-and access tokens with sign-in by code. v0.1 commands, API routes and SDK calls
-still work unchanged.
+**Status: v0.2.4** fixes what first installs tripped on (`cloudex deploy` recovers
+after a deleted Worker and reports what it turned on, and a node's first install
+no longer waits a minute for nothing). v0.2.3 made nodes faster with direct LAN
+and tailnet connections and added forks on nodes. v0.2.2 added nodes: sandboxes
+on a Linux machine of your own, a home server or a VPS, under the same
+deployment, CLI, API, SDKs and dashboard. v0.2.1 added a web dashboard, served by
+your deployment itself, with terminals and desktops in the browser. v0.2.0 added
+OpenCode, keys for six more AI providers, and access tokens with sign-in by code.
+v0.1 commands, API routes and SDK calls still work unchanged.
 
 ## What you need
 
@@ -19,7 +22,7 @@ still work unchanged.
 - Optional: a domain in the same Cloudflare account, for preview links. Cloudex adds
   a proxied `*.<domain>` record and routes `*.<domain>/*` to its Worker; requests
   for your other subdomains, like `www`, pass through to their origins.
-- Optional: a Linux machine (amd64, systemd, Docker 24 or later, root) to run
+- Optional: a Linux machine (amd64, systemd, Docker 28 or later, root) to run
   sandboxes on as a node.
 
 ## Get started
@@ -184,17 +187,18 @@ once inside the sandbox (`cloudex ssh`, then run `claude`, `codex` or `opencode`
 is saved with the disk, and copied into forks.
 
 **Nodes.** `cloudex node add box` prints a command to run as root on a Linux
-machine of yours (amd64, systemd, nftables, Docker 24 or later). It installs a
+machine of yours (amd64, systemd, nftables, Docker 28 or later). It installs a
 firewall that keeps sandboxes off the host, its LAN and its tailnet, and starts
 an agent, `cloudex-node`, in a container; the agent dials out to your
 deployment, so the machine needs no open port. It checks the firewall from
 inside a throwaway sandbox before it says it worked, and again every hour.
 `cloudex new --on box --cpus 4 --memory 16G` then runs a sandbox there, with
-ssh, exec, files, preview links, the dashboard's terminal and desktop, agents
-with provider keys, named saves and the `cloudex` command inside working as on
-Cloudflare, through your deployment. A sandbox on a node has no 6-hour limit,
-and stopping keeps its disk on the machine, in about a second. Forks, backups
-and sizes aren't available there yet; to move a sandbox between a node and
+ssh (straight to the node on your LAN or tailnet, with Cloudflare as the
+fallback), exec, files, preview links, the dashboard's terminal and desktop,
+agents with provider keys, forks, named saves and the `cloudex` command inside
+working as on Cloudflare, through your deployment. A sandbox on a node has no
+6-hour limit, and stopping keeps its disk on the machine, in about a second.
+Backups and `--size` aren't available there; to move a sandbox between a node and
 Cloudflare, save it and start a sandbox from the save, with or without `--on`.
 With Sysbox on the machine, root in a sandbox is an unprivileged user on the
 host and Docker works inside. Without it, sandboxes run under plain Docker,

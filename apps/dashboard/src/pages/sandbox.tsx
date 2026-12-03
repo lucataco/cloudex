@@ -174,7 +174,7 @@ function Overview(props: { box: Sandbox; me: Me; reload: () => unknown }) {
         <Cmd text={`cloudex ssh ${ref}`} />
         <Cmd text={`cloudex exec ${ref} -- uname -a`} />
         <h2>Settings</h2>
-        <p class="muted small">Names only: values never come back from the API. Change them with cloudex set {ref}.</p>
+        <p class="muted small">Names only: values never come back from the API. Change them with cloudex env set {ref} NAME=VALUE.</p>
         {settings.data ? (
           <dl class="facts">
             <dt>Environment</dt>
@@ -241,7 +241,7 @@ function Links(props: { box: Sandbox }) {
       <h2>Preview links</h2>
       {noZone ? (
         <p class="muted small">
-          This deployment has no preview domain. <span class="mono">cloudex deploy --preview-domain example.com</span> adds one; until then, cloudex proxy reaches a port.
+          This deployment has no preview domain. <span class="mono">cloudex deploy --preview-domain example.com</span> adds one; until then, <span class="mono">cloudex ssh -L</span> reaches a port.
         </p>
       ) : (
         <>
@@ -303,8 +303,11 @@ function ForkAndSave(props: { box: Sandbox; me: Me }) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const node = onNode(props.box);
-  // On a node (v0.2.3) a stopped sandbox's disk is there to copy too.
-  const canFork = props.box.state === "running" || (node && (props.box.state === "stopped" || props.box.state === "error"));
+  // A running sandbox can always be forked; a stopped one can be forked on a
+  // node (its disk stays there) or on Cloudflare when it has a saved disk.
+  const canFork =
+    props.box.state === "running" ||
+    ((props.box.state === "stopped" || props.box.state === "error") && (node || Boolean(props.box.savedAt)));
   return (
     <section class="card">
       <h2>Fork and save</h2>

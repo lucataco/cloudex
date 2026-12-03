@@ -19,8 +19,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cloudex/dashboard build
       - run: pnpm typecheck
       - run: pnpm test
+      - run: scripts/bundle-api.sh ci-test
 
   python:
     # ubuntu-latest is 26.04 now, which has no Python 3.9; the SDK still
@@ -55,3 +57,9 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./...
+
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: shellcheck -S warning scripts/*.sh images/base/entrypoint.sh images/base/bin/cloudex-agent images/base/bin/cloudex-keepalive images/base/bin/cloudex-on-term

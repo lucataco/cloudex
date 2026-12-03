@@ -115,8 +115,8 @@ on_cloudflare = cx.start_from_save("n1-copy", name="n1-cf")[0]
 ```
 
 On a node, `stop()` keeps the disk there, `resume()` takes a second or two,
-and there's no 6-hour limit. Forks, backups and `size` aren't available there
-yet. The node must be online and pass its isolation self-test; an own-only
+`fork()` makes copies on that node, and there's no 6-hour limit. Backups and
+`size` aren't available there. The node must be online and pass its isolation self-test; an own-only
 token can't use a node whose isolation is plain Docker. `delete(force=True)`
 deletes a sandbox whose node is offline, and the node removes its machine when
 it's back. A save made on a node has `node` set: it holds whatever that node put

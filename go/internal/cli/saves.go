@@ -50,6 +50,9 @@ func newSaveCmd(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if h, err := client.Health(cmd.Context()); err == nil && h.Backups != nil && !*h.Backups {
+				return errors.New("named saves need an R2 bucket, and this deployment has none: turn R2 on in the Cloudflare dashboard, then run cloudex deploy")
+			}
 			shown := display(cmd.Context(), client, r)
 			fmt.Fprintf(cmd.ErrOrStderr(), "Saving %s as %s. It keeps running; this takes about 15 seconds per GB of changes.\n", shown, name)
 			ctx, cancel := context.WithTimeout(cmd.Context(), saveTimeout)

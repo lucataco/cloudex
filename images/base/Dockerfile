@@ -1,6 +1,7 @@
 # cloudex-base: the default sandbox image (linux/amd64). Keep it small: the
 # container disk is 20 GB on standard-4 and the image comes out of that.
-FROM ubuntu:24.04
+# Base pinned by digest (2026-11-20); update together with the tag.
+FROM ubuntu:24.04@sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
