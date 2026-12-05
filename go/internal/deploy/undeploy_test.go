@@ -83,3 +83,31 @@ func TestUndeployHandlesNonEmptyR2AndAlreadyDeletedWorker(t *testing.T) {
 		t.Fatalf("expected non-empty R2 guidance in log: %q", out.String())
 	}
 }
+
+func TestUndeployContinuesWhenAccountLacksContainers(t *testing.T) {
+	w := newWorld(t)
+	w.cf["GET /accounts/acc/workers/scripts/cloudex-api/settings"] = func(*http.Request) (int, any) { return 404, 0 }
+	w.cf["DELETE /accounts/acc/workers/scripts/cloudex-api"] = func(*http.Request) (int, any) { return 404, 0 }
+	w.cf["GET /accounts/acc/containers/applications"] = func(*http.Request) (int, any) { return 401, 1000 }
+	w.cf["DELETE /accounts/acc/d1/database/db1"] = func(*http.Request) (int, any) { return 200, map[string]any{} }
+	w.cf["DELETE /accounts/acc/r2/buckets/cloudex-backups"] = func(*http.Request) (int, any) { return 403, 10042 }
+
+	var out bytes.Buffer
+	res, err := Undeploy(context.Background(), UndeployOptions{
+		Token:   "tok",
+		Confirm: func(string) bool { return true },
+		Log:     &out,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.WorkerDeleted || res.ContainerAppDeleted || !res.DatabaseDeleted || res.BucketDeleted {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if !strings.Contains(out.String(), "Containers are not enabled on this account") {
+		t.Fatalf("expected skipped containers message in log: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "R2 is not enabled on this account") {
+		t.Fatalf("expected skipped R2 message in log: %q", out.String())
+	}
+}

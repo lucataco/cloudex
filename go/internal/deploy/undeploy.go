@@ -110,13 +110,19 @@ func Undeploy(ctx context.Context, o UndeployOptions) (*UndeployResult, error) {
 
 	deleted, err = cf.DeleteContainerApplication(ctx, account.ID, containerName, nsID)
 	if err != nil {
-		return res, stepError("deleting container application "+containerName, permContainers, err)
-	}
-	res.ContainerAppDeleted = deleted
-	if deleted {
-		log("Deleted container application %s", containerName)
+		var cfErr *cloudflare.Error
+		if errors.As(err, &cfErr) && cfErr.Status == http.StatusUnauthorized && cfErr.Code == 1000 {
+			log("Skipped container application %s (Containers are not enabled on this account)", containerName)
+		} else {
+			return res, stepError("deleting container application "+containerName, permContainers, err)
+		}
 	} else {
-		log("Container application %s was already gone", containerName)
+		res.ContainerAppDeleted = deleted
+		if deleted {
+			log("Deleted container application %s", containerName)
+		} else {
+			log("Container application %s was already gone", containerName)
+		}
 	}
 
 	deleted, err = cf.DeleteD1(ctx, account.ID, DatabaseName)
@@ -137,8 +143,10 @@ func Undeploy(ctx context.Context, o UndeployOptions) (*UndeployResult, error) {
 		case errors.As(err, &cfErr) && cfErr.Status == http.StatusConflict:
 			res.BucketNotEmpty = true
 			log("R2 bucket %s still holds backups or named saves; empty and delete it in the Cloudflare dashboard", BucketName)
-		case denied(err) || (errors.As(err, &cfErr) && cfErr.Code == 10042):
-			log("Left R2 bucket %s alone: %s", BucketName, r2Problem(err))
+		case errors.As(err, &cfErr) && cfErr.Code == 10042:
+			log("Skipped R2 bucket %s (R2 is not enabled on this account)", BucketName)
+		case denied(err):
+			log("Left R2 bucket %s alone: token lacks R2 permission", BucketName)
 		default:
 			return res, fmt.Errorf("deleting R2 bucket %s: %w", BucketName, err)
 		}
